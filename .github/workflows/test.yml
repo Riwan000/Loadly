@@ -33,6 +33,12 @@ jobs:
         flake8 . --exclude=.venv,frontend,data --count --select=E9,F63,F7,F82 --show-source --statistics
         flake8 . --exclude=.venv,frontend,data --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
 
+    - name: Create stub frontend build (SPA routing tests need frontend/dist)
+      run: |
+        mkdir -p frontend/dist/assets
+        echo '<!doctype html><title>Loadly stub</title>' > frontend/dist/index.html
+        echo 'stub' > frontend/dist/robots.txt
+
     - name: Run pytest with coverage
       run: |
         pytest tests/ -v --cov=. --cov-report=term-missing --cov-report=xml --cov-report=html

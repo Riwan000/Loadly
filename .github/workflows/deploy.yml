@@ -1,70 +1,71 @@
-name: Deploy
+name: Docker Build
+
+# Builds the production image and smoke-tests it. Unit tests run in test.yml.
+# There is no registry push yet: add one here (GHCR, Render, Fly.io) once a host is chosen.
 
 on:
   push:
     branches: [ main ]
     paths:
-      - 'app.py'
       - 'server.py'
       - 'requirements.txt'
-      - 'requirements-test.txt'
-      - 'features.py'
-      - 'weather.py'
-      - 'models.py'
-      - 'data_loading.py'
-      - 'visualization.py'
-      - 'rag.py'
+      - '*.py'
       - 'api/**'
       - 'frontend/**'
       - 'ui/**'
       - 'utils/**'
+      - 'prompts/**'
       - 'artifacts/**'
+      - 'data/daily_energy_met_MU.csv'
       - 'Dockerfile'
       - '.dockerignore'
       - '.github/workflows/deploy.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '*.py'
+      - 'api/**'
+      - 'utils/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'requirements.txt'
+      - 'frontend/**'
+  workflow_dispatch:
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 30
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install -r requirements-test.txt
-
-    - name: Run tests before deploy
-      run: |
-        pytest tests/ -v --tb=short
-
     - name: Build Docker image
-      if: success()
-      run: |
-        docker build -t loadly:latest .
+      run: docker build -t loadly:ci .
 
-    - name: Push to registry
-      if: success()
+    - name: Smoke test container
       run: |
-        echo "Deploy step: push image to registry"
-        echo "This step depends on your deployment infrastructure"
-        echo "Common options: Docker Hub, ECR, GCR, Heroku, Streamlit Cloud"
+        docker run -d --name loadly -p 8000:8000 loadly:ci
+        for i in $(seq 1 30); do
+          if health=$(curl -fsS http://localhost:8000/api/health); then
+            echo "$health" | jq .
+            echo "$health" | jq -e '.components.model.ready == true' > /dev/null \
+              || { echo "Model not loaded in container"; docker logs loadly; exit 1; }
+            echo "Health check passed after ${i} attempt(s)"
+            curl -fsS -o /dev/null -w "Frontend: HTTP %{http_code}\n" http://localhost:8000/
+            # /api/health only checks the model file exists; a real forecast proves it unpickles and predicts.
+            curl -fsS -X POST http://localhost:8000/api/forecast \
+              -H "Content-Type: application/json" \
+              -d '{"state": "Kerala", "horizon_days": 7, "use_weather_api": false}' \
+              | jq -e '(.timeline | length) == 7' > /dev/null \
+              || { echo "Forecast request failed"; docker logs loadly; exit 1; }
+            echo "Forecast smoke test passed"
+            exit 0
+          fi
+          sleep 5
+        done
+        echo "Container did not become healthy"; docker logs loadly; exit 1
 
-    - name: Deploy notification
+    - name: Stop container
       if: always()
-      uses: actions/github-script@v7
-      with:
-        script: |
-          const status = '${{ job.status }}';
-          const message = status === 'success'
-            ? '✅ Deployment successful'
-            : '❌ Deployment failed';
-          console.log(message);
+      run: docker rm -f loadly || true

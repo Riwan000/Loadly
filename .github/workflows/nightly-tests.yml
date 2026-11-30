@@ -23,6 +23,12 @@ jobs:
         pip install -r requirements.txt
         pip install -r requirements-test.txt
 
+    - name: Create stub frontend build (SPA routing tests need frontend/dist)
+      run: |
+        mkdir -p frontend/dist/assets
+        echo '<!doctype html><title>Loadly stub</title>' > frontend/dist/index.html
+        echo 'stub' > frontend/dist/robots.txt
+
     - name: Run full test suite with verbose output
       run: |
         pytest tests/ -v --tb=short --cov=. --cov-report=term-missing

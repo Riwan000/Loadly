@@ -45,7 +45,7 @@ COPY data/daily_energy_met_MU.csv ./data/daily_energy_met_MU.csv
 COPY prompts/ ./prompts/
 COPY utils/ ./utils/
 COPY ui/ ./ui/
-COPY config.py data_loading.py features.py models.py rag.py server.py visualization.py weather.py app.py ./
+COPY config.py data_loading.py features.py forecasting.py models.py rag.py server.py visualization.py weather.py app.py ./
 
 # Copy compiled frontend from Stage 1
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
