@@ -1,7 +1,7 @@
 """
 Verification Script for Ingestion Worker & Normalization.
 Run with:
-    python verify_fetcher.py
+    python -m scripts.verify_fetcher
 """
 
 from datetime import date, timedelta

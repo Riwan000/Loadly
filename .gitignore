@@ -20,3 +20,12 @@ artifacts/retrain.lock
 artifacts/retrain.lock.stale.*
 artifacts/model_metadata_prev.json
 artifacts/model_metadata_rolled_back.json
+# Local-only / build output
+.claude/settings.local.json
+frontend/dist/
+# Stale duplicate model copies (serving uses artifacts/)
+/xgb2_model.pkl
+/model/
+# Retrainer rollback backups (runtime state, like the metadata backups above)
+artifacts/best_model_prev.pkl
+artifacts/best_model_rolled_back.pkl

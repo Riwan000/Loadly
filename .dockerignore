@@ -21,3 +21,12 @@ tests/
 htmlcov
 coverage.xml
 .DS_Store
+frontend/dist
+model/
+/xgb2_model.pkl
+artifacts/best_model_prev.pkl
+artifacts/best_model_rolled_back.pkl
+artifacts/*_pre_lag.*
+artifacts/retrain.lock*
+.claude
+scripts/

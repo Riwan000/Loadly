@@ -6,7 +6,7 @@ Demonstrates the full closed loop:
 3. Forecast Verified & Audited (MAPE, Error MU, 90% CI Pass/Fail)
 
 Run with:
-    python verify_prediction_lifecycle.py
+    python -m scripts.verify_prediction_lifecycle
 """
 
 from datetime import date, timedelta
