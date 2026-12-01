@@ -156,17 +156,34 @@ The image ships the model artifacts and `data/daily_energy_met_MU.csv`, which is
 
 `streamlit run app.py` starts an older analysis workbench (charts, correlations, seasonal comparisons). The React dashboard is the main interface.
 
-### Hosting on Hugging Face Spaces (free)
+### Hosting on Google Cloud Run
 
-The app needs about 750 MB of RAM once the assistant is used, so 512 MB free tiers are too small. A Hugging Face Docker Space (2 vCPU, 16 GB on the free CPU tier) builds this repository's Dockerfile as is.
+The app needs about 750 MB of RAM once the assistant has loaded its embedding model, so 512 MB free tiers are too small. Cloud Run runs the Dockerfile as is with 2 GiB, scales to zero when idle, and bills only while a request is being served.
 
-1. Create a Space at huggingface.co/new-space: SDK **Docker**, hardware **CPU basic**, visibility **Public**.
-2. In the Space settings, optionally add the secret `OPENROUTER_API_KEY` (without it the assistant gives its built-in summaries).
-3. Create a Hugging Face access token with write access to that Space.
-4. In this GitHub repository, add the Actions variable `HF_SPACE_ID` (for example `your-username/loadly`) and the secret `HF_TOKEN`.
-5. Run the **Sync to Hugging Face Space** workflow from the Actions tab. After that it runs automatically whenever the Docker Build passes on `main`.
+Expected cost for a demo: about $0 for compute, which stays inside the Cloud Run free tier (180,000 vCPU-seconds and 360,000 GiB-seconds a month in Tier 1 regions such as `us-central1`, roughly 50 hours of active request time at 1 vCPU and 2 GiB), plus roughly $0.15-0.30 a month for image storage in Artifact Registry above its free 0.5 GiB (the image is likely 1-1.5 GB; a cleanup policy keeps the two most recent images and removes older ones after a day). Set a budget alert (below) to catch anything unexpected. The first request after an idle period starts a new instance and takes about 20-40 s.
 
-Leave `LOADLY_TRUSTED_PROXY_HOPS` unset at first. All visitors then share one chat rate limit, which is safe. Raise it only after confirming how many proxies the host adds to `X-Forwarded-For`.
+1. In a Google Cloud project with billing enabled, open Cloud Shell, clone this repository and run `bash deploy/cloudrun/setup.sh PROJECT_ID` (region defaults to `us-central1`). It enables the APIs, creates the image repository, a runtime service account with no roles, a deploy service account limited to deploying this one service, pushing to this one image repository and running it as the runtime account, and a Workload Identity Federation provider that accepts only this repository's `main` branch and the Cloud Run workflow. No service account keys are created. Run it with `SETUP_OPENROUTER_SECRET=1` to store `OPENROUTER_API_KEY` in Secret Manager and attach it to the service (without it the assistant gives its built-in summaries).
+2. Add the four repository variables the script prints (`GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`) under Settings, Secrets and variables, Actions, Variables.
+3. Run the **Deploy to Cloud Run** workflow from the Actions tab. After that it runs automatically whenever the Docker Build passes on `main`, and prints the service URL.
+4. Create a budget alert of $1 for the project (Billing, Budgets & alerts). A budget only notifies; it does not stop spending.
+
+Environment variables and secrets set on the service (for example with `gcloud run services update loadly --region REGION --update-env-vars ...`) are kept across deploys; the workflow only replaces the image and the resource settings.
+
+Limitations of this setup:
+
+- The service is capped at one instance, because the chat rate limit and the daily LLM cap are kept in memory per process. A second instance would double both. The cap also bounds the bill.
+- The container filesystem is in memory and discarded when the instance stops. The prediction ledger, the FAISS index and any data updates reset on every cold start and redeploy; the image serves the model artifacts and `data/daily_energy_met_MU.csv` as of the build. Do not enable `LOADLY_AUTO_UPDATE` here: CPU is only allocated while a request is being served, so the scheduler would not run reliably.
+- Leave `LOADLY_ADMIN_KEY` unset on a public demo so the operator endpoints stay disabled.
+
+Leave `LOADLY_TRUSTED_PROXY_HOPS` unset (0). Google does not document the `X-Forwarded-For` layout for requests to a `*.run.app` URL, so the app keys the chat limit on the TCP peer address, which on Cloud Run belongs to Google's serving infrastructure rather than the visitor. All visitors then share one chat rate limit (10 per minute, 100 per day by default), which is safe but strict. To check whether 1 would be correct:
+
+1. `gcloud run services update loadly --region REGION --update-env-vars LOADLY_TRUSTED_PROXY_HOPS=1`
+2. Send 11 chat requests with forged headers: `for i in $(seq 1 11); do curl -s -o /dev/null -w '%{http_code} ' -X POST -H "X-Forwarded-For: 203.0.113.$i" https://SERVICE_URL/api/assistant/chat; done`. The first 10 return 422 (empty body, still counted) and the 11th must return 429. If all 11 return 422, a forged or changing value is being used as the client.
+3. Within the same minute, send one request from a different network (for example a phone on mobile data). It must not return 429.
+
+Keep 1 only if steps 2 and 3 both pass; otherwise remove it with `--remove-env-vars LOADLY_TRUSTED_PROXY_HOPS`.
+
+A Hugging Face Docker Space also runs the image, but Docker Spaces need a Hugging Face PRO account. The **Sync to Hugging Face Space** workflow (`.github/workflows/hf-space.yml`) deploys there once the `HF_SPACE_ID` variable and `HF_TOKEN` secret are set.
 
 ### Keeping data current
 
