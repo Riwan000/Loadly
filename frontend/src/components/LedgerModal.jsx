@@ -22,6 +22,7 @@ export default function LedgerModal({ isOpen, onClose, selectedState }) {
   const [loading, setLoading] = useState(true);
   const [filterState, setFilterState] = useState(selectedState || '');
   const [reconciledOnly, setReconciledOnly] = useState(false);
+  const [showAllVersions, setShowAllVersions] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncToast, setSyncToast] = useState(null);
@@ -33,16 +34,17 @@ export default function LedgerModal({ isOpen, onClose, selectedState }) {
     if (!isOpen) cancelPrompt();
   }, [isOpen, cancelPrompt]);
 
-  const fetchLedgerData = async (stateParam, reconciledParam) => {
+  const fetchLedgerData = async (stateParam, reconciledParam, allVersionsParam) => {
     setLoading(true);
     const targetState = stateParam !== undefined ? stateParam : filterState;
     const targetReconciled = reconciledParam !== undefined ? reconciledParam : reconciledOnly;
+    const targetAllVersions = allVersionsParam !== undefined ? allVersionsParam : showAllVersions;
 
     try {
       const cleanState = targetState ? targetState.trim() : undefined;
       const [metricsData, recordsData] = await Promise.all([
         api.getLedgerMetrics({ state: cleanState, daysWindow: 30 }),
-        api.getLedgerRecords({ state: cleanState, limit: 100, reconciledOnly: targetReconciled })
+        api.getLedgerRecords({ state: cleanState, limit: 100, reconciledOnly: targetReconciled, latestOnly: !targetAllVersions })
       ]);
       setMetrics(metricsData);
       setRecords(recordsData.records || []);
@@ -92,6 +94,11 @@ export default function LedgerModal({ isOpen, onClose, selectedState }) {
   const handleToggleReconciled = (checked) => {
     setReconciledOnly(checked);
     fetchLedgerData(filterState, checked);
+  };
+
+  const handleToggleAllVersions = (checked) => {
+    setShowAllVersions(checked);
+    fetchLedgerData(filterState, reconciledOnly, checked);
   };
 
   const handleRefresh = () => {
@@ -255,6 +262,18 @@ export default function LedgerModal({ isOpen, onClose, selectedState }) {
                 className="rounded-none text-executive-navy focus:ring-0 cursor-pointer"
               />
               <span>Reconciled Only</span>
+            </label>
+            <label
+              className="flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-300"
+              title="Show every recorded forecast run, not just the latest forecast per date"
+            >
+              <input
+                type="checkbox"
+                checked={showAllVersions}
+                onChange={(e) => handleToggleAllVersions(e.target.checked)}
+                className="rounded-none text-executive-navy focus:ring-0 cursor-pointer"
+              />
+              <span>All Versions</span>
             </label>
             <button
               onClick={handleSyncActuals}

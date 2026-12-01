@@ -181,11 +181,12 @@ export const api = {
   },
 
   // Prediction Ledger & Verification
-  async getLedgerRecords({ state, limit = 50, reconciledOnly = false } = {}) {
+  async getLedgerRecords({ state, limit = 50, reconciledOnly = false, latestOnly = true } = {}) {
     const params = new URLSearchParams();
     if (state) params.append('state', state);
     params.append('limit', limit.toString());
     params.append('reconciled_only', reconciledOnly.toString());
+    params.append('latest_only', latestOnly.toString());
     const res = await fetch(`${API_BASE_URL}/api/ledger/records?${params.toString()}`);
     return handleResponse(res);
   },

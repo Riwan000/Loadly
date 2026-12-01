@@ -60,6 +60,58 @@ def init_ledger_db(db_path: Optional[Path] = None) -> None:
         conn.close()
 
 
+PREDICTION_MATCH_DECIMALS = 4
+
+
+def _round_or_none(value: Any) -> Optional[float]:
+    return None if value is None else round(float(value), PREDICTION_MATCH_DECIMALS)
+
+
+def _batch_signature(rows) -> set:
+    """Comparable identity of a batch: (target_date, horizon_step, prediction, lower, upper)."""
+    return {
+        (d, int(h), _round_or_none(p), _round_or_none(lo), _round_or_none(hi))
+        for d, h, p, lo, hi in rows
+    }
+
+
+def _find_identical_batch(
+    conn: sqlite3.Connection,
+    timeline_items: List[Dict[str, Any]],
+    state: str,
+    model_name: str,
+    horizon_offset: int,
+) -> Optional[str]:
+    """
+    Return the forecast_id of the most recent batch for this state and model if it is
+    identical to this one (same dates, horizon steps, predictions and CI bounds), else None.
+    Only the latest batch is compared, so re-running an unchanged forecast adds no rows,
+    while any change, including a return to an older forecast, is recorded as new.
+    """
+    if not timeline_items:
+        return None
+    latest = conn.execute(
+        "SELECT forecast_id FROM forecast_ledger WHERE state = ? AND model_name = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (state, model_name),
+    ).fetchone()
+    if latest is None:
+        return None
+    rows = conn.execute(
+        "SELECT target_date, horizon_step, predicted_demand_mu, lower_bound_mu, upper_bound_mu "
+        "FROM forecast_ledger WHERE forecast_id = ?",
+        (latest["forecast_id"],),
+    ).fetchall()
+    new_sig = _batch_signature(
+        (item.get("date"), idx + 1 + horizon_offset, item.get("forecasted_demand_mu", 0.0),
+         item.get("lower_bound_mu"), item.get("upper_bound_mu"))
+        for idx, item in enumerate(timeline_items)
+    )
+    if len(rows) == len(timeline_items) and _batch_signature(tuple(r) for r in rows) == new_sig:
+        return latest["forecast_id"]
+    return None
+
+
 def record_forecast_batch(
     timeline_items: List[Dict[str, Any]],
     state: str,
@@ -76,10 +128,14 @@ def record_forecast_batch(
     horizon_offset (the number of unobserved days the forecast was bridged over).
     """
     init_ledger_db(db_path)
-    forecast_id = str(uuid.uuid4())
     conn = get_db_connection(db_path)
 
     try:
+        existing_id = _find_identical_batch(conn, timeline_items, state, model_name, horizon_offset)
+        if existing_id is not None:
+            return existing_id
+        forecast_id = str(uuid.uuid4())
+
         # Pre-fetch historical demand if auto_reconcile is requested
         historical_actuals = {}
         if auto_reconcile:
@@ -321,10 +377,12 @@ def query_ledger(
     state: Optional[str] = None,
     limit: int = 100,
     reconciled_only: bool = False,
-    db_path: Optional[Path] = None
+    db_path: Optional[Path] = None,
+    latest_only: bool = False
 ) -> List[Dict[str, Any]]:
     """
     Retrieve historical forecast ledger records with optional state filtering.
+    latest_only keeps just the most recently recorded forecast per (state, target_date).
     """
     init_ledger_db(db_path)
     conn = get_db_connection(db_path)
@@ -339,6 +397,12 @@ def query_ledger(
 
         if reconciled_only:
             where_clauses.append("actual_demand_mu IS NOT NULL")
+
+        if latest_only:
+            # Filters stay in the outer WHERE so "latest" means latest overall, not latest among matches.
+            where_clauses.append(
+                "id IN (SELECT MAX(id) FROM forecast_ledger GROUP BY state, target_date)"
+            )
 
         where_str = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
         query = f"""

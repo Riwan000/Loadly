@@ -913,13 +913,15 @@ def get_system_health():
 def get_ledger_records(
     state: Optional[str] = Query(None, description="Filter by state name"),
     limit: int = Query(50, ge=1, le=500, description="Max records to return"),
-    reconciled_only: bool = Query(False, description="Only return records with actuals")
+    reconciled_only: bool = Query(False, description="Only return records with actuals"),
+    latest_only: bool = Query(True, description="Only the most recent forecast per state and target date")
 ):
     """
     Retrieve historical forecast predictions from the audit ledger,
     including confidence intervals, weather conditions, and reconciled actuals.
     """
-    rows = query_ledger(state=state, limit=limit, reconciled_only=reconciled_only)
+    rows = query_ledger(state=state, limit=limit, reconciled_only=reconciled_only,
+                        latest_only=latest_only)
     record_items = [LedgerRecordItem(**r) for r in rows]
     return LedgerRecordsResponse(records=record_items, total_count=len(record_items))
 

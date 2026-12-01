@@ -201,3 +201,86 @@ def test_api_ledger_endpoints(admin_headers):
     m_data = metrics_res.json()
     assert m_data["reconciled_count"] >= 1
     assert m_data["mae_mu"] is not None
+
+
+def _timeline(preds, start_day=20):
+    return [
+        {"date": f"2026-11-{start_day + i:02d}", "forecasted_demand_mu": p,
+         "lower_bound_mu": p - 10, "upper_bound_mu": p + 10}
+        for i, p in enumerate(preds)
+    ]
+
+
+def test_identical_rerun_reuses_existing_batch(temp_db_path):
+    """Re-running an unchanged forecast must not add duplicate ledger rows."""
+    first = record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala",
+                                  db_path=temp_db_path, auto_reconcile=False)
+    second = record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala",
+                                   db_path=temp_db_path, auto_reconcile=False)
+
+    assert second == first
+    assert len(query_ledger(state="Kerala", db_path=temp_db_path)) == 2
+
+
+def test_changed_forecast_records_new_batch(temp_db_path):
+    """A different prediction, horizon offset or state is a new forecast and is recorded."""
+    base = record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala",
+                                 db_path=temp_db_path, auto_reconcile=False)
+    changed = record_forecast_batch(_timeline([90.0, 95.0]), state="Kerala",
+                                    db_path=temp_db_path, auto_reconcile=False)
+    shifted = record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala", horizon_offset=2,
+                                    db_path=temp_db_path, auto_reconcile=False)
+    other_state = record_forecast_batch(_timeline([90.0, 91.0]), state="Goa",
+                                        db_path=temp_db_path, auto_reconcile=False)
+
+    assert len({base, changed, shifted, other_state}) == 4
+    assert len(query_ledger(state="Kerala", db_path=temp_db_path)) == 6
+
+
+def test_latest_only_keeps_newest_forecast_per_date(temp_db_path):
+    """latest_only returns one row per (state, target_date): the most recently recorded."""
+    record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala",
+                          db_path=temp_db_path, auto_reconcile=False)
+    newer = record_forecast_batch(_timeline([92.0, 93.0, 94.0], start_day=21), state="Kerala",
+                                  db_path=temp_db_path, auto_reconcile=False)
+
+    rows = query_ledger(state="Kerala", latest_only=True, db_path=temp_db_path)
+    by_date = {r["target_date"]: r for r in rows}
+
+    assert sorted(by_date) == ["2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23"]
+    assert len(rows) == 4
+    assert by_date["2026-11-21"]["forecast_id"] == newer
+    assert by_date["2026-11-21"]["predicted_demand_mu"] == 92.0
+    assert len(query_ledger(state="Kerala", db_path=temp_db_path)) == 5
+
+
+def test_shorter_forecast_is_not_matched_to_longer_batch(temp_db_path):
+    """A 2-day forecast that is a prefix of an earlier 4-day batch is still recorded."""
+    long_id = record_forecast_batch(_timeline([90.0, 91.0, 92.0, 93.0]), state="Kerala",
+                                    db_path=temp_db_path, auto_reconcile=False)
+    short_id = record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala",
+                                     db_path=temp_db_path, auto_reconcile=False)
+    assert short_id != long_id
+
+
+def test_returning_to_older_forecast_is_recorded_as_latest(temp_db_path):
+    """X, Y, X: the third run must be recorded so the latest view shows X, not Y."""
+    first = record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala",
+                                  db_path=temp_db_path, auto_reconcile=False)
+    record_forecast_batch(_timeline([96.0, 95.0]), state="Kerala",
+                          db_path=temp_db_path, auto_reconcile=False)
+    third = record_forecast_batch(_timeline([90.0, 91.0]), state="Kerala",
+                                  db_path=temp_db_path, auto_reconcile=False)
+
+    assert third != first
+    latest = query_ledger(state="Kerala", latest_only=True, db_path=temp_db_path)
+    assert sorted(r["predicted_demand_mu"] for r in latest) == [90.0, 91.0]
+
+
+def test_changed_ci_bounds_record_new_batch(temp_db_path):
+    """Same predictions with different CI bounds is a new forecast."""
+    items = _timeline([90.0, 91.0])
+    first = record_forecast_batch(items, state="Kerala", db_path=temp_db_path, auto_reconcile=False)
+    wider = [{**i, "lower_bound_mu": i["lower_bound_mu"] - 5} for i in items]
+    second = record_forecast_batch(wider, state="Kerala", db_path=temp_db_path, auto_reconcile=False)
+    assert second != first
