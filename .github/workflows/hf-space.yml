@@ -23,9 +23,18 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # workflow_run also fires for Docker Build runs triggered by pull requests, and the
+    # `branches` filter matches the PR's head branch name, which a fork can call "main".
+    # Only sync commits that were pushed to main in this repository.
     if: >-
       vars.HF_SPACE_ID != '' &&
-      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+      (
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_repository.full_name == github.repository)
+      )
 
     steps:
     - uses: actions/checkout@v4
