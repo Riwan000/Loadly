@@ -156,6 +156,18 @@ The image ships the model artifacts and `data/daily_energy_met_MU.csv`, which is
 
 `streamlit run app.py` starts an older analysis workbench (charts, correlations, seasonal comparisons). The React dashboard is the main interface.
 
+### Hosting on Hugging Face Spaces (free)
+
+The app needs about 750 MB of RAM once the assistant is used, so 512 MB free tiers are too small. A Hugging Face Docker Space (2 vCPU, 16 GB on the free CPU tier) builds this repository's Dockerfile as is.
+
+1. Create a Space at huggingface.co/new-space: SDK **Docker**, hardware **CPU basic**, visibility **Public**.
+2. In the Space settings, optionally add the secret `OPENROUTER_API_KEY` (without it the assistant gives its built-in summaries).
+3. Create a Hugging Face access token with write access to that Space.
+4. In this GitHub repository, add the Actions variable `HF_SPACE_ID` (for example `your-username/loadly`) and the secret `HF_TOKEN`.
+5. Run the **Sync to Hugging Face Space** workflow from the Actions tab. After that it runs automatically whenever the Docker Build passes on `main`.
+
+Leave `LOADLY_TRUSTED_PROXY_HOPS` unset at first. All visitors then share one chat rate limit, which is safe. Raise it only after confirming how many proxies the host adds to `X-Forwarded-For`.
+
 ### Keeping data current
 
 ```bash

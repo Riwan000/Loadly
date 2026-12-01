@@ -50,8 +50,13 @@ COPY config.py data_loading.py features.py forecasting.py models.py rag.py serve
 # Copy compiled frontend from Stage 1
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-# Ensure runtime directory for FAISS vector index exists
-RUN mkdir -p /app/data/rag_index
+# Run as an unprivileged user (uid 1000, which Hugging Face Spaces also requires).
+# Only the directories the app writes at runtime are made writable: data/ (ledger DB,
+# FAISS index, daily updates), logs/, artifacts/ (retrain/rollback) and the model cache.
+RUN useradd --create-home --uid 1000 appuser && \
+    mkdir -p /app/data/rag_index /app/logs && \
+    chown -R appuser:appuser /app/data /app/logs /app/artifacts /app/.cache
+USER appuser
 
 EXPOSE 8000
 

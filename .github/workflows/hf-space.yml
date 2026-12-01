@@ -1,0 +1,71 @@
+name: Sync to Hugging Face Space
+
+# Pushes the repository to a Hugging Face Docker Space after the Docker image has been
+# built and smoke-tested on main. The Space builds the same Dockerfile itself.
+#
+# One-time setup (GitHub repo -> Settings -> Secrets and variables -> Actions):
+#   variable HF_SPACE_ID  e.g. "your-hf-username/loadly"
+#   secret   HF_TOKEN     a Hugging Face token with write access to that Space
+# Until both exist this workflow is skipped, not failed.
+
+on:
+  workflow_run:
+    workflows: [ "Docker Build" ]
+    types: [ completed ]
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: hf-space-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: >-
+      vars.HF_SPACE_ID != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        # For workflow_run, deploy exactly the commit that passed the Docker build.
+        ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+    - name: Prepare Space contents
+      run: |
+        mkdir -p "$RUNNER_TEMP/space"
+        git archive HEAD | tar -x -C "$RUNNER_TEMP/space"
+        cd "$RUNNER_TEMP/space"
+        # The Space only needs what the Docker build uses.
+        rm -rf notebooks tests scripts docs .github
+        cp deploy/huggingface/README.md README.md
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Upload to Space
+      env:
+        HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+        DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      run: |
+        if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN secret is not set"; exit 1; fi
+        pip install --quiet "huggingface_hub>=0.25,<2"
+        python - <<'EOF'
+        import os
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=os.environ["HF_TOKEN"])
+        api.upload_folder(
+            repo_id=os.environ["HF_SPACE_ID"],
+            repo_type="space",
+            folder_path=os.path.join(os.environ["RUNNER_TEMP"], "space"),
+            # Replace the Space's files so deleted files do not linger there.
+            delete_patterns=["*"],
+            commit_message=f"Sync from GitHub {os.environ['DEPLOY_SHA'][:7]}",
+        )
+        print("Uploaded to https://huggingface.co/spaces/" + os.environ["HF_SPACE_ID"])
+        EOF
