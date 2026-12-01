@@ -18,6 +18,22 @@ async function handleResponse(res) {
   return res.json();
 }
 
+const HTTP_TOO_MANY_REQUESTS = 429;
+
+/** Thrown when the assistant endpoint rate-limits this client (HTTP 429). */
+export class RateLimitError extends Error {
+  /** @param {number|null} retryAfterSeconds seconds from the Retry-After header, if readable */
+  constructor(retryAfterSeconds) {
+    super(
+      retryAfterSeconds
+        ? `Too many questions. Please try again in ${retryAfterSeconds} seconds.`
+        : 'Too many questions. Please wait a moment and try again.'
+    );
+    this.name = 'RateLimitError';
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Operator admin key
 // The key is entered by the operator at runtime and kept in sessionStorage only
@@ -159,6 +175,10 @@ export const api = {
         chat_history: chatHistory
       })
     });
+    if (res.status === HTTP_TOO_MANY_REQUESTS) {
+      const seconds = Number.parseInt(res.headers.get('Retry-After') ?? '', 10);
+      throw new RateLimitError(Number.isFinite(seconds) && seconds > 0 ? seconds : null);
+    }
     return handleResponse(res);
   },
 

@@ -47,6 +47,7 @@ from utils.model_retrainer import (
 )
 
 from api.auth import require_admin_key
+from api.rate_limit import LLM_UNAVAILABLE_NOTE, LlmCallGate, enforce_chat_rate_limit
 from api.schemas import (
     StatesResponse, StateItem,
     ModelMetadataResponse,
@@ -797,7 +798,12 @@ def get_seasonal_breakdown(state: str = Query(..., examples=["Kerala"])):
 # ============================================================================
 # 4. AI Energy Assistant (RAG & LLM) Endpoints
 # ============================================================================
-@router.post("/assistant/chat", response_model=ChatResponse)
+@router.post(
+    "/assistant/chat",
+    response_model=ChatResponse,
+    # Public and LLM-backed: per-client rate limit (429 + Retry-After), see api/rate_limit.py.
+    dependencies=[Depends(enforce_chat_rate_limit)],
+)
 def assistant_chat_endpoint(req: ChatRequest):
     """
     Process natural language questions about forecasts, model performance,
@@ -825,13 +831,19 @@ def assistant_chat_endpoint(req: ChatRequest):
             for m in (req.chat_history or [])
         ]
 
+        # Global daily budget of upstream OpenRouter requests (one per model attempt); once spent,
+        # the engine stops and answers with its grounded summary.
+        llm_gate = LlmCallGate()
         response_text, retrieved_docs, similarity = rag_engine.query(
             user_query=req.message,
             current_state=req.state,
             forecast_horizon=req.horizon_days,
             forecast_context=forecast_context,
             chat_history=history_list,
+            llm_gate=llm_gate,
         )
+        if llm_gate.denied:
+            response_text = f"{LLM_UNAVAILABLE_NOTE}\n\n{response_text}"
 
         sources = []
         if retrieved_docs:
@@ -846,7 +858,8 @@ def assistant_chat_endpoint(req: ChatRequest):
         return ChatResponse(
             reply=response_text,
             sources=sources,
-            is_out_of_scope=False
+            is_out_of_scope=False,
+            llm_unavailable=llm_gate.denied,
         )
 
     except Exception:

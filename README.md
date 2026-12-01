@@ -104,7 +104,7 @@ flowchart LR
 
 **Weather.** Days 1 to 16 use the Open-Meteo forecast at each state's centroid (`config.py`); days 17 to 30 use climatology (per-day averages from the local weather history when available, otherwise the monthly `artifacts/climatology_reference.json`, which is what the Docker image uses). Climatology is also the fallback if the API is unreachable. Cooling degree days use a 24 °C (297.15 K) base. Extreme-heat days are those above the 95th percentile of training temperatures, about 305.3 K (32.1 °C), stored in the model metadata.
 
-**Assistant.** The chat tab answers questions about the current forecast. Retrieval runs locally (FAISS with `all-MiniLM-L6-v2` embeddings over model metrics, state benchmarks and feature importance). The active forecast numbers are passed to the LLM (via OpenRouter) as a fixed block it is told to quote, not recompute. A keyword filter turns away clearly off-topic questions (sports, coding, general news) before any model call. Without an `OPENROUTER_API_KEY`, the assistant returns a deterministic summary built from the same forecast and retrieved snippets.
+**Assistant.** The chat tab answers questions about the current forecast. Retrieval runs locally (FAISS with `all-MiniLM-L6-v2` embeddings over model metrics, state benchmarks and feature importance). The active forecast numbers are passed to the LLM (via OpenRouter) as a fixed block it is told to quote, not recompute. A keyword filter turns away clearly off-topic questions (sports, coding, general news) before any model call. Without an `OPENROUTER_API_KEY`, the assistant returns a deterministic summary built from the same forecast and retrieved snippets. The chat endpoint is limited to 10 requests per minute and 100 per day per client IP (429 with `Retry-After` beyond that), and to 500 upstream OpenRouter requests per UTC day in total (each fallback-model attempt counts), after which it falls back to the same deterministic summary; see `LOADLY_CHAT_RATE_PER_MIN`, `LOADLY_CHAT_RATE_PER_DAY`, `LOADLY_LLM_DAILY_CAP` and `LOADLY_TRUSTED_PROXY_HOPS` below. The counters are kept in memory, so they reset on restart and assume a single server process.
 
 **Operations.**
 - `utils/daily_update.py` fetches missing PSP reports and weather, upserts them, and reconciles the prediction ledger. It is idempotent and lock-protected, and can run inside the server (`LOADLY_AUTO_UPDATE=1`) or from cron or Task Scheduler.
@@ -133,6 +133,9 @@ cp .env.example .env               # all settings are optional
 | `LOADLY_ADMIN_KEY` | Enables operator endpoints (retrain, rollback, data update). At least 24 characters. |
 | `LOADLY_AUTO_UPDATE=1` | Runs the daily data update inside the server (`LOADLY_UPDATE_TIME`, IST, default 13:00). |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins. Defaults to localhost. |
+| `LOADLY_CHAT_RATE_PER_MIN`, `LOADLY_CHAT_RATE_PER_DAY` | Assistant requests allowed per client IP (default 10 per minute, 100 per day). Over the limit the API returns 429 with `Retry-After`. |
+| `LOADLY_LLM_DAILY_CAP` | Upstream OpenRouter requests per UTC day across all clients, counting each fallback-model attempt (default 500). After that the assistant returns its deterministic summary. |
+| `LOADLY_TRUSTED_PROXY_HOPS` | Number of reverse proxies in front of the app (default 0). Only when it is above 0 is `X-Forwarded-For` used to find the client IP, taking the Nth entry from the right. |
 
 **Development** (API on :8000, dashboard on :5173):
 
@@ -179,7 +182,7 @@ Interactive docs at `/docs`. 🔒 marks endpoints that require `X-Admin-Key`.
 | POST | `/api/analytics/weather-impact` | Demand vs temperature series and correlations |
 | GET | `/api/analytics/feature-importance` | Feature importances grouped by driver |
 | GET | `/api/analytics/seasonal-comparison` | Historical demand by season |
-| POST | `/api/assistant/chat` | Assistant reply with source snippets |
+| POST | `/api/assistant/chat` | Assistant reply with source snippets (rate-limited per client IP; `llm_unavailable` is true when the daily LLM cap is spent) |
 | GET | `/api/assistant/suggestions` | Suggested questions for a state |
 | GET | `/api/ledger/records`, `/api/ledger/metrics` | Issued forecasts and their verified accuracy |
 | POST | `/api/ledger/actuals` 🔒 | Submit actual demand for verification |

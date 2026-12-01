@@ -10,7 +10,7 @@ import {
   AlertCircle,
   Lightbulb
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, RateLimitError } from '../services/api';
 
 // Must match the backend ChatRequest limits (api/schemas.py).
 const MAX_MESSAGE_CHARS = 2000;
@@ -94,12 +94,15 @@ export default function AssistantTab({ state, horizonDays }) {
 
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      const content = err instanceof RateLimitError
+        ? err.message
+        : `Error: ${err.message || 'Failed to reach AI assistant service. Please check your backend and connection.'}`;
       setMessages((prev) => [
         ...prev,
         {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: `Error: ${err.message || 'Failed to reach AI assistant service. Please check your backend and connection.'}`,
+          content,
           sources: []
         }
       ]);

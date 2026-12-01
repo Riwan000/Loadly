@@ -110,6 +110,8 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Lets a separately hosted frontend read the chat endpoint's 429 wait time.
+    expose_headers=["Retry-After"],
 )
 
 # Mount API routes

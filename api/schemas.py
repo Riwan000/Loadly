@@ -171,6 +171,9 @@ class ChatResponse(BaseModel):
     reply: str
     sources: List[SourceItem] = Field(default_factory=list)
     is_out_of_scope: bool = False
+    # True when the global daily LLM budget is spent and the reply is the deterministic
+    # grounded summary instead of an LLM answer (see api/rate_limit.py).
+    llm_unavailable: bool = False
 
 
 class SuggestionsResponse(BaseModel):

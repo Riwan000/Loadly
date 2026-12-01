@@ -211,6 +211,23 @@ def isolated_data_update(tmp_path, monkeypatch):
 TEST_ADMIN_KEY = "test-admin-key-0123456789abcdefghij"
 
 
+@pytest.fixture(autouse=True)
+def isolated_chat_limits(monkeypatch):
+    """Fresh, default chat rate limits and LLM budget per test (in-memory state must not leak)."""
+    from api import rate_limit
+
+    for env_name in (
+        rate_limit.CHAT_RATE_PER_MIN_ENV,
+        rate_limit.CHAT_RATE_PER_DAY_ENV,
+        rate_limit.LLM_DAILY_CAP_ENV,
+        rate_limit.TRUSTED_PROXY_HOPS_ENV,
+    ):
+        monkeypatch.delenv(env_name, raising=False)
+    rate_limit.reset_chat_limits()
+    yield
+    rate_limit.reset_chat_limits()
+
+
 @pytest.fixture
 def admin_headers(monkeypatch):
     """Configure a valid admin key for this test and return the matching request headers."""

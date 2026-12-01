@@ -4,7 +4,7 @@ RAG query engine for processing user queries and generating grounded responses.
 
 import os
 import json
-from typing import Generator, List, Dict, Optional, Tuple
+from typing import Callable, Generator, List, Dict, Optional, Tuple
 import requests
 from utils.embeddings import get_embeddings, get_openrouter_api_key
 from utils.vector_store import VectorStore
@@ -199,18 +199,29 @@ def is_query_in_scope(query: str) -> bool:
     return True
 
 
-def call_openrouter_llm(messages: List[Dict], model: Optional[str] = None) -> str:
+class LlmBudgetExhaustedError(ValueError):
+    """Raised when the request gate refuses an upstream OpenRouter request (budget spent)."""
+
+
+def call_openrouter_llm(
+    messages: List[Dict],
+    model: Optional[str] = None,
+    request_gate: Optional[Callable[[], bool]] = None,
+) -> str:
     """
     Call OpenRouter API for LLM completion with automatic multi-model fallback.
-    
+
     Parameters:
         messages: List of message dictionaries with 'role' and 'content'
         model: Optional preferred model identifier for OpenRouter
-        
+        request_gate: Optional budget check consulted before EACH upstream HTTP request
+            (every fallback model attempt); returning False stops the chain.
+
     Returns:
         Generated response text
-        
+
     Raises:
+        LlmBudgetExhaustedError: If request_gate refuses an attempt
         ValueError: If API key is not set or all candidate models fail
     """
     api_key = get_openrouter_api_key()
@@ -231,6 +242,8 @@ def call_openrouter_llm(messages: List[Dict], model: Optional[str] = None) -> st
 
     last_error = None
     for candidate_model in _get_model_candidates(model):
+        if request_gate is not None and not request_gate():
+            raise LlmBudgetExhaustedError(f"LLM request budget exhausted ({last_error or 'no attempt made'})")
         payload = {
             "model": candidate_model,
             "messages": messages,
@@ -398,6 +411,7 @@ class RAGEngine:
         min_similarity: float = 0.3,  # Low threshold to tolerate typos in queries
         model: Optional[str] = None,
         chat_history: Optional[List[Dict]] = None,
+        llm_gate: Optional[Callable[[], bool]] = None,
     ) -> Tuple[str, List[Dict], float]:
         """
         Process a user query and generate a grounded response.
@@ -411,6 +425,9 @@ class RAGEngine:
             min_similarity: Minimum similarity threshold for retrieval
             model: Optional LLM model identifier for OpenRouter
             chat_history: Optional list of prior conversation turns [{role, content}, ...]
+            llm_gate: Optional budget check consulted before each upstream OpenRouter request
+                (one per fallback model attempt; never when no API key is set). Returning False
+                stops the attempts and uses the grounded fallback.
 
         Returns:
             Tuple of (response_text, retrieved_contexts, avg_similarity)
@@ -491,9 +508,16 @@ class RAGEngine:
                     messages.append({"role": turn["role"], "content": str(turn["content"])})
         messages.append({"role": "user", "content": prompt})
 
+        # The gate is consulted per upstream request; without a key the call fails before any.
+        response = None
         try:
-            response = call_openrouter_llm(messages, model=model)
+            if llm_gate is None:
+                response = call_openrouter_llm(messages, model=model)
+            else:
+                response = call_openrouter_llm(messages, model=model, request_gate=llm_gate)
         except Exception:
+            response = None
+        if response is None:
             # Graceful deterministic grounded fallback so the user always gets exact data
             response = _synthesize_grounded_fallback(
                 user_query=user_query,
